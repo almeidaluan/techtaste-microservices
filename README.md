@@ -1,12 +1,13 @@
 # TechTaste — Microsserviços com Spring Cloud
 
-Projeto de estudo de arquitetura de microsserviços com **Spring Boot** e **Spring Cloud**: service discovery com **Eureka**, load balancing client-side com o **Spring Cloud LoadBalancer**, roteamento com o **Spring Cloud Gateway** e resiliência com **Resilience4j** (circuit breaker, retry com jitter e time limiter).
+Projeto de estudo de arquitetura de microsserviços com **Spring Boot** e **Spring Cloud**: configuração centralizada com o **Spring Cloud Config**, service discovery com **Eureka**, load balancing client-side com o **Spring Cloud LoadBalancer**, roteamento com o **Spring Cloud Gateway** e resiliência com **Resilience4j** (circuit breaker, retry com jitter e time limiter).
 
 ## Sumário
 
 - [Arquitetura](#arquitetura)
 - [Stack e versões](#stack-e-versões)
 - [Projetos](#projetos)
+  - [config-server](#config-server--configuração-centralizada)
   - [service-registry](#service-registry--eureka-server)
   - [ms-pedidos](#ms-pedidos--serviço-de-pedidos)
   - [api-gateway](#api-gateway--porta-de-entrada)
@@ -39,6 +40,7 @@ flowchart TB
 
     eureka[("service-registry<br/>Eureka :8081")]
     db[("PostgreSQL")]
+    config[["config-server :8888<br/>(configurações de todas as apps)"]]
 
     user -->|"GET /ms-pedidos/..."| gw
     gw -->|"lb://ms-pedidos<br/>(rota criada pelo discovery locator)"| pedidos
@@ -47,15 +49,21 @@ flowchart TB
 
     pedidos -. "registra + heartbeat" .-> eureka
     chamadores -. "consulta a lista" .-> eureka
+
+    config == "entrega a config ao subir" ==> chamadores
+    config ==> pedidos
+    config ==> eureka
 ```
 
 **Como ler o diagrama:**
 - **Setas cheias** são o caminho das **requisições**. Elas vão direto para uma instância do `ms-pedidos`, sem passar pelo Eureka.
 - **Setas tracejadas** são o **service discovery**: as instâncias se registram e mandam heartbeat, e quem chama consulta a lista de onde elas estão.
+- **Setas grossas** são a **configuração centralizada**: ao subir, cada app (inclusive o Eureka) busca as suas configurações no `config-server`, que entrega o arquivo de cada uma. Por isso ele é o primeiro a subir.
 - **Os dois chamadores usam load balancer** (Spring Cloud LoadBalancer, round-robin), mas indicam isso de formas diferentes:
   - **api-gateway:** a rota `lb://ms-pedidos` não está escrita em nenhum arquivo. Ela é **criada automaticamente** pelo *discovery locator* (`spring.cloud.gateway.server.webflux.discovery.locator.enabled=true`), uma para cada serviço registrado no Eureka. O esquema `lb://` é o que manda o gateway resolver o nome pelo load balancer.
   - **ms-cliente-teste:** usa uma URL `http://` comum; quem liga o load balancer é a anotação `@LoadBalanced` no `RestClient.Builder`.
 
+- **Config server** é o "cofre de configurações": porta, endereço do Eureka, regras do Resilience4j etc. ficam num só lugar, e cada app guarda localmente só o próprio nome e o endereço do config server.
 - **Eureka** é a "lista telefônica": cada serviço se registra nele ao subir e manda um sinal de vida (heartbeat) a cada 30 s. Ele **não fica no caminho das requisições**, só informa onde as instâncias estão.
 - **Quem chama escolhe a instância** (client-side load balancing): o gateway e o `ms-cliente-teste` consultam o Eureka e alternam entre as instâncias do `ms-pedidos` em round-robin.
 - **De fora** (navegador, Postman, front-end), a entrada é o **api-gateway**.
@@ -68,6 +76,7 @@ flowchart TB
 | Java | 25 | todos |
 | Spring Boot | 4.2.1 | todos |
 | Spring Cloud | 2026.0.1 | todos |
+| Spring Cloud Config (server/client) | 5.1.1 | config-server / todas as apps |
 | Spring Cloud Netflix Eureka (server/client) | 5.1.x | todos |
 | Spring Cloud Gateway (WebFlux) | 5.1.1 | api-gateway |
 | Spring Cloud LoadBalancer | 5.1.x | vem junto com o Eureka client |
@@ -81,6 +90,7 @@ Pacote base de todos os projetos: `br.com.techtaste`. O Java não aceita hífen 
 
 | Projeto | Porta | Papel |
 |---|---|---|
+| `config-server` | 8888 | Spring Cloud Config Server (configuração centralizada) |
 | `service-registry` | 8081 | Eureka Server (service discovery) |
 | `ms-pedidos` | aleatória (`0`) | Serviço de negócio (pedidos), roda com várias instâncias |
 | `api-gateway` | 8082 | Porta de entrada para clientes externos |
@@ -88,24 +98,104 @@ Pacote base de todos os projetos: `br.com.techtaste`. O Java não aceita hífen 
 
 ---
 
+### config-server — configuração centralizada
+
+Guarda as configurações de **todas** as apps num lugar só. Ao subir, cada app pergunta ao config server "quais são as minhas configurações?" e recebe o arquivo dela mais o arquivo compartilhado.
+
+**Dependência:** `spring-cloud-config-server`
+
+**Classe de start:** anotada com `@EnableConfigServer`.
+
+**`application.yaml`**
+```yaml
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native                          # lê as configurações de arquivos locais (não de um repositório Git)
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/config   # pasta src/main/resources/config
+
+server:
+  port: 8888                                # porta padrão do Spring Cloud Config
+```
+
+**Onde ficam as configurações:** `config-server/src/main/resources/config/`
+
+| Arquivo | Vale para |
+|---|---|
+| `application.yaml` | **Todas** as apps (configuração compartilhada: endereço do Eureka) |
+| `service-registry.yaml` | `service-registry` |
+| `ms-pedidos.yaml` | `ms-pedidos` |
+| `api-gateway.yaml` | `api-gateway` |
+| `ms-cliente-teste.yaml` | `ms-cliente-teste` |
+
+O config server escolhe o arquivo pelo **`spring.application.name`** da app que pediu. Se a mesma propriedade estiver nos dois, o arquivo da app **vence** o compartilhado.
+
+**Compartilhado (`config/application.yaml`)**
+```yaml
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8081/eureka
+```
+
+**Como cada app usa o config server.** Todas as apps ganharam a dependência `spring-cloud-starter-config`, e o arquivo local ficou só com o nome e o endereço do config server:
+```properties
+spring.application.name=api-gateway
+spring.config.import=configserver:http://localhost:8888
+```
+O import **não** é `optional:`. Se o config server estiver fora do ar, a app **não sobe**, em vez de subir com configurações erradas (porta, Eureka...).
+
+**Ver o que uma app recebe:** `GET http://localhost:8888/<app>/default`
+```bash
+curl -s http://localhost:8888/ms-pedidos/default | python3 -m json.tool
+```
+A resposta lista as fontes na ordem de prioridade: `ms-pedidos.yaml` e depois `application.yaml`.
+
+**Observações:**
+- O perfil **`native`** lê arquivos de dentro do próprio projeto. É o mais simples para estudo, mas mudar uma configuração exige gerar o jar e reiniciar o config server. Em produção, o comum é o backend **Git**: as configurações ficam num repositório e o config server lê de lá, com histórico e revisão de cada mudança:
+  ```yaml
+  spring:
+    cloud:
+      config:
+        server:
+          git:
+            uri: https://github.com/<usuario>/<repo-de-configs>
+  ```
+- As apps leem a configuração **ao subir**. Depois de mudar um arquivo no config server, reinicie as apps afetadas. Para atualizar sem reiniciar, existem o `@RefreshScope` com o Actuator e o Spring Cloud Bus, que não estão neste projeto.
+- **Segredos não vão para o config server.** A senha do banco continua no `.env` local do `ms-pedidos`; o config server guarda só o *placeholder* `${DB_PASSWORD}`.
+
+---
+
 ### service-registry — Eureka Server
 
 Servidor de descoberta de serviços. Guarda quais instâncias existem, onde estão e se continuam vivas.
 
-**Dependência:** `spring-cloud-starter-netflix-eureka-server`
+**Dependências:** `spring-cloud-starter-netflix-eureka-server` e `spring-cloud-starter-config`
 
 **Classe de start:** anotada com `@EnableEurekaServer`.
 
-**`application.properties`**
+**Local (`application.properties`)**
 ```properties
 spring.application.name=service-registry
-server.port=8081
-
-# O próprio servidor não se registra nem busca a lista (ele É a lista)
-eureka.client.register-with-eureka=false
-eureka.client.fetch-registry=false
-eureka.client.service-url.defaultZone=http://localhost:8081/eureka
+spring.config.import=configserver:http://localhost:8888
 ```
+
+**Central (`config-server/.../config/service-registry.yaml`)**
+```yaml
+server:
+  port: 8081
+
+eureka:
+  client:
+    register-with-eureka: false             # o próprio servidor não se registra
+    fetch-registry: false                   # nem busca a lista (ele É a lista)
+```
+O `defaultZone` vem do `application.yaml` compartilhado.
 
 **Painel:** http://localhost:8081
 
@@ -124,32 +214,42 @@ Sem o header `Accept: application/json`, a API responde em XML.
 
 Serviço de negócio com JPA e PostgreSQL. Roda com **várias instâncias** para demonstrar o load balancing.
 
-**Dependências principais:** `spring-boot-starter-webmvc`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `postgresql`, `spring-cloud-starter-netflix-eureka-client`.
+**Dependências principais:** `spring-boot-starter-webmvc`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `postgresql`, `spring-cloud-starter-netflix-eureka-client`, `spring-cloud-starter-config`.
 
-**`application.yaml`**
+**Local (`application.yaml`)**
 ```yaml
 spring:
   application:
-    name: ms-pedidos                      # nome usado no Eureka e nas chamadas (http://ms-pedidos)
+    name: ms-pedidos                          # nome usado no Eureka e nas chamadas (http://ms-pedidos)
   config:
-    import: optional:file:.env[.properties]
+    import:
+      - optional:file:.env[.properties]       # segredos locais: não vão para o config server
+      - configserver:http://localhost:8888    # todo o resto
+```
+
+**Central (`config-server/.../config/ms-pedidos.yaml`)**
+```yaml
+server:
+  port: 0                                   # porta livre aleatória: permite várias instâncias
+
+spring:
   datasource:
-    url: ${DB_URL}
+    url: ${DB_URL}                          # valores vêm do .env local de cada máquina
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
-
-server:
-  port: 0                                 # porta livre aleatória: permite várias instâncias
+  jpa:
+    show-sql: true
+    hibernate:
+      ddl-auto: update
 
 eureka:
   client:
     register-with-eureka: true
     fetch-registry: true
-    service-url:
-      defaultZone: http://localhost:8081/eureka
   instance:
-    instance-id: ${spring.application.name}:${random.int[1,50]}   # id único por instância
+    instance-id: ${spring.application.name}:${random.int[1,50]}   # id por instância
 ```
+O config server guarda só os **placeholders** (`${DB_URL}`). Quem preenche os valores é o `.env` local, lido pelo próprio `ms-pedidos`.
 
 **Banco de dados:** copie o `.env.example` para `.env` na pasta do `ms-pedidos` e preencha:
 ```properties
@@ -188,21 +288,33 @@ Exemplo de corpo do `POST /pedidos`:
 
 Recebe as chamadas de fora e repassa para o serviço certo, distribuindo entre as instâncias. Usa a versão **reativa** (WebFlux/Netty) do Spring Cloud Gateway.
 
-**Dependências:** `spring-cloud-starter-gateway-server-webflux` e `spring-cloud-starter-netflix-eureka-client`.
+**Dependências:** `spring-cloud-starter-gateway-server-webflux`, `spring-cloud-starter-netflix-eureka-client` e `spring-cloud-starter-config`.
 
-**`application.properties`**
+**Local (`application.properties`)**
 ```properties
 spring.application.name=api-gateway
-server.port=8082
+spring.config.import=configserver:http://localhost:8888
+```
 
-eureka.client.service-url.defaultZone=http://localhost:8081/eureka
-eureka.client.fetch-registry=true
-eureka.client.register-with-eureka=true
+**Central (`config-server/.../config/api-gateway.yaml`)**
+```yaml
+server:
+  port: 8082
 
-# Cria uma rota automática para cada serviço registrado no Eureka
-spring.cloud.gateway.server.webflux.discovery.locator.enabled=true
-# Permite usar o nome em minúsculo na URL (no Eureka ele fica MS-PEDIDOS)
-spring.cloud.gateway.server.webflux.discovery.locator.lower-case-service-id=true
+eureka:
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: true                 # cria uma rota lb://<serviço> para cada serviço do Eureka
+              lower-case-service-id: true   # permite /ms-pedidos em minúsculo na URL
 ```
 
 **Formato da URL:** `http://localhost:8082/<nome-do-serviço>/<rota>`
@@ -241,7 +353,17 @@ Serviço de exemplo que chama o `ms-pedidos` **pelo nome**, como um microsservi�
 3. retry com backoff exponencial e jitter;
 4. time limiter.
 
-**Dependências:** `spring-boot-starter-webmvc`, `spring-cloud-starter-netflix-eureka-client` e `spring-cloud-starter-circuitbreaker-resilience4j`.
+**Dependências:** `spring-boot-starter-webmvc`, `spring-cloud-starter-netflix-eureka-client`, `spring-cloud-starter-circuitbreaker-resilience4j` e `spring-cloud-starter-config`.
+
+**Local (`application.yaml`)**
+```yaml
+spring:
+  application:
+    name: ms-cliente-teste
+  config:
+    import: configserver:http://localhost:8888
+```
+A porta (`8090`) e todas as regras do Resilience4j abaixo ficam em `config-server/.../config/ms-cliente-teste.yaml`.
 
 **Estrutura**
 ```
@@ -280,7 +402,7 @@ circuitBreaker.run(
 ```
 O retry fica **dentro** do circuit breaker: as 3 tentativas de uma chamada contam como **uma** falha para o circuito.
 
-**`application.yaml`**
+**Central (`config-server/.../config/ms-cliente-teste.yaml`)**
 ```yaml
 resilience4j:
   circuitbreaker:
@@ -343,20 +465,23 @@ Retry ms-pedidos: tentativa 1 falhou (ResourceAccessException), aguardando 315 m
 **Ordem de inicialização** (cada um em um terminal):
 
 ```bash
-# 1. Service registry (sempre primeiro)
+# 1. Config server (sempre primeiro: todas as apps buscam a configuração nele)
+cd config-server && ./mvnw spring-boot:run
+
+# 2. Service registry
 cd service-registry && ./mvnw spring-boot:run
 
-# 2. ms-pedidos — duas instâncias
+# 3. ms-pedidos — duas instâncias
 #    Gere o jar uma vez e rode duas cópias; dois "spring-boot:run"
 #    simultâneos no mesmo projeto disputam a pasta target/.
 cd ms-pedidos && ./mvnw -DskipTests package
 java -jar target/ms-pedidos-0.0.1-SNAPSHOT.jar     # terminal A
 java -jar target/ms-pedidos-0.0.1-SNAPSHOT.jar     # terminal B
 
-# 3. API gateway
+# 4. API gateway
 cd api-gateway && ./mvnw spring-boot:run
 
-# 4. Cliente de teste
+# 5. Cliente de teste
 cd ms-cliente-teste && ./mvnw spring-boot:run
 ```
 
@@ -367,6 +492,16 @@ O Eureka e os clientes atualizam a lista a cada **30 s**. Logo depois de subir u
 ---
 
 ## Testes
+
+### 0. Config server
+```bash
+curl -s http://localhost:8888/ms-pedidos/default | python3 -m json.tool
+```
+Esperado: duas fontes, `ms-pedidos.yaml` e `application.yaml`. No log de cada app, ao subir:
+```
+Fetching config from server at : http://localhost:8888
+Located environment: name=ms-pedidos, profiles=[default], ...
+```
 
 ### 1. Registro no Eureka
 ```bash
@@ -497,6 +632,7 @@ Em uma frase: **o retry com jitter tenta resolver o problema, e o circuit breake
 
 | Conceito | Resumo |
 |---|---|
+| **Configuração centralizada** | As configurações de todas as apps ficam num config server. Cada app busca as suas ao subir, pelo `spring.application.name`. |
 | **Service discovery** | Cada serviço se registra no Eureka ao subir. Quem precisa chamar consulta o Eureka para saber onde as instâncias estão. |
 | **Heartbeat** | A cada 30 s, cada instância avisa o Eureka que está viva. Sem esse sinal por cerca de 90 s, ela sai da lista. |
 | **Client-side load balancing** | Quem chama (um serviço ou o gateway) escolhe a instância, com o Spring Cloud LoadBalancer e a lista do Eureka. A chamada vai direto para a instância. |
@@ -521,4 +657,6 @@ Em uma frase: **o retry com jitter tenta resolver o problema, e o circuit breake
 | Rotas do gateway não funcionam | Propriedade com o prefixo antigo `spring.cloud.gateway.discovery.*` | Use `spring.cloud.gateway.server.webflux.discovery.*` |
 | `fetch-registry`/`register-with-eureka` sem efeito | Colocadas dentro de `service-url` (ex.: `eureka.client.service-url.fetch-registry`) | Use `eureka.client.fetch-registry` e `eureka.client.register-with-eureka` |
 | Fallback sempre acionado depois de ~1 s | Time limiter padrão de 1 s do Spring Cloud CircuitBreaker | Ajuste `resilience4j.timelimiter.instances.<nome>.timeout-duration` |
+| App não sobe; log fala em `configserver` ou `http://localhost:8888` | Config server fora do ar (o import não é `optional:`) | Suba o `config-server` antes das outras apps |
+| Mudei um arquivo no config server e nada mudou | As apps leem a configuração só ao subir; no perfil `native` o arquivo vai dentro do jar | Gere o jar do config server, reinicie-o e reinicie as apps afetadas |
 | `IllegalStateException` no fallback | Nenhuma instância do serviço registrada no Eureka | Suba o serviço e espere ele aparecer no Eureka |

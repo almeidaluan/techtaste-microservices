@@ -1,0 +1,17 @@
+server:
+  port: 8082
+
+eureka:
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: true                 # cria uma rota lb://<serviço> para cada serviço do Eureka
+              lower-case-service-id: true   # permite /ms-pedidos em minúsculo na URL

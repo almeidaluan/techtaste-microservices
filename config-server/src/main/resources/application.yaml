@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native                          # lê as configurações de arquivos locais (não de um repositório Git)
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/config   # pasta src/main/resources/config
+
+server:
+  port: 8888                                # porta padrão do Spring Cloud Config

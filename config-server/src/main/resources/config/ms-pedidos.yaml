@@ -1,0 +1,22 @@
+server:
+  port: 0                                   # porta livre aleatória: permite várias instâncias
+
+spring:
+  datasource:
+    url: ${DB_URL}                          # valores vêm do .env local de cada máquina (não ficam aqui)
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    show-sql: true
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: true
+
+eureka:
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    instance-id: ${spring.application.name}:${random.int[1,50]}

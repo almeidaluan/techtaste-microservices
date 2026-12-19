@@ -2,27 +2,6 @@ spring:
   application:
     name: ms-pedidos
   config:
-    import: optional:file:.env[.properties]
-  datasource:
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
-  jpa:
-    show-sql: true
-    hibernate:
-      ddl-auto: update
-    properties:
-      hibernate:
-        format_sql: true
-
-server:
-  port: 0
-
-eureka:
-  client:
-    register-with-eureka: true
-    fetch-registry: true
-    service-url:
-      defaultZone: http://localhost:8081/eureka
-  instance:
-    instance-id: ${spring.application.name}:${random.int[1,50]}
+    import:
+      - optional:file:.env[.properties]       # segredos locais (DB_URL, DB_USERNAME, DB_PASSWORD) — não vão para o config server
+      - configserver:http://localhost:8888    # demais configurações: config/ms-pedidos.yaml + config/application.yaml

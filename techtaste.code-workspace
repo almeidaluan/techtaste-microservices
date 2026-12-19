@@ -1,6 +1,9 @@
 {
   "folders": [
     {
+      "path": "config-server"
+    },
+    {
       "path": "ms-pedidos"
     },
     {

@@ -1,0 +1,6 @@
+# Configurações COMPARTILHADAS: valem para todas as apps que usam o config server.
+# Um arquivo com o nome da app (ex.: ms-pedidos.yaml) sobrescreve o que estiver aqui.
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8081/eureka
