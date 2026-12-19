@@ -1,0 +1,37 @@
+meta {
+  name: Cadastrar Pedido
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/pedidos
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "cpf": "12345678900",
+    "itens": [
+      {
+        "descricao": "Pizza Margherita",
+        "valorUnitario": 45.90,
+        "quantidade": 1
+      },
+      {
+        "descricao": "Refrigerante 2L",
+        "valorUnitario": 12.50,
+        "quantidade": 2
+      }
+    ]
+  }
+}
+
+vars:pre-request {
+  baseUrl: http://localhost:8080
+}

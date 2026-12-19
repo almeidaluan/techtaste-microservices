@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: ms-cliente-teste
+
+server:
+  port: 8090
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8081/eureka
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      ms-pedidos:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 5                 # olha as últimas 5 chamadas
+        minimum-number-of-calls: 5             # só avalia depois de 5 chamadas
+        failure-rate-threshold: 50             # 50% de falha -> abre o circuito
+        wait-duration-in-open-state: 10s       # fica aberto 10s antes de testar de novo
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+
+  retry:
+    instances:
+      ms-pedidos:
+        max-attempts: 3                        # 1 chamada original + 2 novas tentativas
+        wait-duration: 500ms                   # espera base antes da 1ª nova tentativa
+        enable-exponential-backoff: true       # a espera cresce a cada tentativa
+        exponential-backoff-multiplier: 2      # 500ms -> 1s -> 2s...
+        enable-randomized-wait: true           # liga o jitter
+        randomized-wait-factor: 0.5            # sorteia ±50% em cima da espera
+        retry-exceptions:                      # só tenta de novo nestes erros
+          - org.springframework.web.client.ResourceAccessException      # sem conexão / timeout
+          - org.springframework.web.client.HttpServerErrorException     # erros 5xx
+
+  timelimiter:
+    instances:
+      ms-pedidos:
+        timeout-duration: 5s                   # tempo total (com as tentativas) antes do fallback

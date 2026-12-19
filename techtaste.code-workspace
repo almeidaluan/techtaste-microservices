@@ -1,0 +1,20 @@
+{
+  "folders": [
+    {
+      "path": "ms-pedidos"
+    },
+    {
+      "path": "service-registry"
+    },
+    {
+      "path": "ms-cliente-teste"
+    },
+    {
+      "path": "api-gateway"
+    }
+  ],
+  "settings": {
+    "java.compile.nullAnalysis.mode": "automatic",
+    "java.configuration.updateBuildConfiguration": "interactive"
+  }
+}

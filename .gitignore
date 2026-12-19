@@ -1,0 +1,9 @@
+# Build
+target/
+
+# Segredos e arquivos locais
+.env
+.DS_Store
+.idea/
+*.iml
+.vscode/
